@@ -1,0 +1,15 @@
+{
+  "os": "macos-15-intel",
+  "repo": "thyo-workspace",
+  "fetched_at_utc": "2026-12-16T07:41:48.282729+00:00",
+  "outer_bytes": 84165,
+  "outer_sha256": "5336f3a7697e77cd24d2d55ce2bde152134542080990f52bc710d3f78d754d44",
+  "inner_bytes": 62920,
+  "inner_sha256": "54ed8a5b439bdb109dfb777987e3b5ae8070c2fb1a5b261a51509445c7a80186",
+  "extra_keys": [
+    "isFallback",
+    "isSticky",
+    "port",
+    "stickyPort"
+  ]
+}
