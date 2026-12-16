@@ -1,0 +1,160 @@
+name: Personal Workspace (Self-hosted - Không phụ thuộc API)
+
+on:
+  workflow_dispatch:
+    inputs:
+      osChoice:
+        description: 'Chọn hệ điều hành / môi trường'
+        required: true
+        type: choice
+        default: 'ubuntu-24.04'
+        options:
+          - windows-latest
+          - windows-2025
+          - windows-2022
+          - tiny11
+          - ubuntu-xfce
+          - ubuntu-lxqt
+          - ubuntu-mate
+          - ubuntu-latest
+          - ubuntu-24.04
+          - ubuntu-22.04
+          - macos-15
+          - macos-26
+          - macos-15-intel
+          - macos-latest
+          - minecraft-1.21.11
+          - minecraft-1.21.10
+          - minecraft-1.21.9
+          - minecraft-1.21.8
+          - minecraft-1.21.7
+          - minecraft-1.21.6
+          - minecraft-1.21.5
+          - minecraft-1.21.4
+          - minecraft-1.21.3
+          - minecraft-1.21.2
+          - minecraft-1.21.1
+          - minecraft-1.20.6
+          - minecraft-1.20.4
+          - minecraft-1.20.1
+          - minecraft-1.19.4
+          - minecraft-1.18.2
+          - minecraft-1.16.5
+          - minecraft-1.12.2
+          - minecraft-1.8.9
+      customUsername:
+        description: 'Username đăng nhập (bỏ trống = thyocloud)'
+        required: false
+        default: 'thyocloud'
+      customPassword:
+        description: 'Mật khẩu (bỏ trống = dùng mật khẩu gốc trong script)'
+        required: false
+        default: ''
+      frpServer:
+        description: 'FRP server (bỏ trống = giữ nguyên frp.freefrp.net)'
+        required: false
+        default: ''
+      frpPort:
+        description: 'FRP server port (bỏ trống = 7000)'
+        required: false
+        default: ''
+      frpToken:
+        description: 'FRP token (bỏ trống = giữ nguyên)'
+        required: false
+        default: ''
+      remotePort:
+        description: 'Remote port muốn dùng (bỏ trống = port gốc của bản đó)'
+        required: false
+        default: ''
+      panelUrl:
+        description: 'URL callback panel (gõ "off" để tắt hẳn)'
+        required: false
+        default: 'https://server.thyo.cloud/api/register-fast-rdp'
+
+# Tránh chạy song song cùng 1 OS làm đốt quota
+concurrency:
+  group: thyo-workspace-${{ github.event.inputs.osChoice }}
+  cancel-in-progress: false
+
+jobs:
+  workspace:
+    runs-on: ${{ ((github.event.inputs.osChoice == 'tiny11' || startsWith(github.event.inputs.osChoice, 'ubuntu-xfce') || startsWith(github.event.inputs.osChoice, 'ubuntu-lxqt') || startsWith(github.event.inputs.osChoice, 'ubuntu-mate') || startsWith(github.event.inputs.osChoice, 'minecraft-')) && 'ubuntu-24.04') || github.event.inputs.osChoice }}
+    timeout-minutes: 355
+
+    steps:
+      - name: Lấy source
+        uses: actions/checkout@v4
+
+      - name: Chuẩn bị script (patch cấu hình)
+        shell: bash
+        env:
+          OS_CHOICE: ${{ github.event.inputs.osChoice }}
+          IN_USER: ${{ github.event.inputs.customUsername }}
+          IN_PASS: ${{ github.event.inputs.customPassword }}
+          IN_FRP_SERVER: ${{ github.event.inputs.frpServer }}
+          IN_FRP_PORT: ${{ github.event.inputs.frpPort }}
+          IN_FRP_TOKEN: ${{ github.event.inputs.frpToken }}
+          IN_REMOTE_PORT: ${{ github.event.inputs.remotePort }}
+          IN_PANEL_URL: ${{ github.event.inputs.panelUrl }}
+        run: |
+          set -euo pipefail
+
+          case "$OS_CHOICE" in
+            windows*) SRC="scripts/${OS_CHOICE}.ps1"; EXT="ps1" ;;
+            *)        SRC="scripts/${OS_CHOICE}.sh";  EXT="sh"  ;;
+          esac
+
+          if [ ! -f "$SRC" ]; then
+            echo "::error::Không tìm thấy $SRC"
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/thyo"
+          DST="$RUNNER_TEMP/thyo/run.${EXT}"
+          cp "$SRC" "$DST"
+
+          # Mật khẩu: ẩn khỏi log
+          if [ -n "${IN_PASS:-}" ]; then echo "::add-mask::$IN_PASS"; fi
+
+          PY="$(command -v python3 || command -v python)"
+          ARGS=(--script "$DST")
+
+          [ -n "${IN_USER:-}" ]        && ARGS+=(--user "$IN_USER")
+          [ -n "${IN_PASS:-}" ]        && ARGS+=(--password "$IN_PASS")
+          [ -n "${IN_FRP_SERVER:-}" ]  && ARGS+=(--frp-server "$IN_FRP_SERVER")
+          [ -n "${IN_FRP_PORT:-}" ]    && ARGS+=(--frp-port "$IN_FRP_PORT")
+          [ -n "${IN_FRP_TOKEN:-}" ]   && ARGS+=(--frp-token "$IN_FRP_TOKEN")
+          [ -n "${IN_REMOTE_PORT:-}" ] && ARGS+=(--remote-port "$IN_REMOTE_PORT")
+
+          if [ "${IN_PANEL_URL:-}" = "off" ]; then
+            ARGS+=(--panel-url "")
+          elif [ -n "${IN_PANEL_URL:-}" ]; then
+            ARGS+=(--panel-url "$IN_PANEL_URL")
+          fi
+
+          "$PY" patch_config.py "${ARGS[@]}"
+          echo "----------------------------------------"
+          echo "OS       : $OS_CHOICE"
+          echo "Script   : $SRC ($(wc -c < "$SRC") bytes)"
+          echo "----------------------------------------"
+
+      # ------------------------------------------------------------------
+      # Windows: RDP 3389
+      # ------------------------------------------------------------------
+      - name: Khởi động workspace (Windows RDP)
+        if: ${{ startsWith(github.event.inputs.osChoice, 'windows') }}
+        shell: pwsh
+        run: |
+          Write-Host "Đang bật RDP + mở tunnel..."
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\thyo\run.ps1"
+
+      # ------------------------------------------------------------------
+      # macOS + Linux (VNC / SSH / GUI / Minecraft)
+      # ------------------------------------------------------------------
+      - name: Khởi động workspace (Linux / macOS)
+        if: ${{ !startsWith(github.event.inputs.osChoice, 'windows') }}
+        shell: bash
+        run: |
+          set -o pipefail
+          echo "Đang dựng môi trường + mở tunnel..."
+          bash "$RUNNER_TEMP/thyo/run.sh"
